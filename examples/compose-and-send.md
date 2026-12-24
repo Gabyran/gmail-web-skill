@@ -1,82 +1,65 @@
 # 示例：写邮件并发送
 
-## 场景
+## 场景 A：使用脚本一步预填并发送（推荐）
 
-给用户的朋友发送一封问候邮件。
-
-## 完整命令流
+### 1. 准备多行正文文件（可选）
 
 ```bash
-# 1. 确保 Kimi WebBridge daemon 在运行
-curl -s http://127.0.0.1:10086/status
-# 预期: {"running":true,"extension_connected":true,...}
+cat <<'EOF' > /tmp/mail-body.txt
+Hi,
 
-# 2. 打开 Gmail
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{"action":"navigate","args":{"url":"https://mail.google.com","newTab":true},"session":"gmail-demo"}'
+Thanks for including me in the December 2026 Open Source Contributor Rewards (#5009)!
 
-# 3. 等待页面加载
-sleep 3
-
-# 4. Snapshot 获取当前页面元素
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{"action":"snapshot","session":"gmail-demo"}' | jq '.data.tree'
-
-# 5. 从 snapshot 中找到 "写邮件" 按钮的引用
-# 假设返回了 @e15，点击它
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{"action":"click","args":{"selector":"@e15"},"session":"gmail-demo"}'
-
-# 6. 等待写信窗口弹出
-sleep 1
-
-# 7. Snapshot 获取写信窗口元素
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{"action":"snapshot","session":"gmail-demo"}' | jq '.data.tree'
-
-# 8. 填写收件人（假设 @e195 是收件人输入框）
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{"action":"fill","args":{"selector":"@e195","value":"friend@example.com"},"session":"gmail-demo"}'
-
-# 9. 填写主题（假设 @e198 是主题输入框）
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{"action":"fill","args":{"selector":"@e198","value":"问候"},"session":"gmail-demo"}'
-
-# 10. 填写正文（假设 @e199 是正文输入框）
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{"action":"fill","args":{"selector":"@e199","value":"最近怎么样？有空一起喝咖啡！"},"session":"gmail-demo"}'
-
-# 11. 截图预览
-bash scripts/screenshot.sh -s gmail-demo -o /tmp/gmail-preview.png
-
-# 12. 点击发送（假设 @e214 是发送按钮）
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{"action":"click","args":{"selector":"@e214"},"session":"gmail-demo"}'
-
-# 13. 等待并验证
-sleep 3
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{"action":"snapshot","session":"gmail-demo"}' | jq '.data.tree | .. | objects? | select(.ref) | {role, name, ref}' | grep -E '收件箱|Inbox|写邮件|Compose'
+Best,
+Gabi
+EOF
 ```
 
-## 简化版：使用封装脚本
+### 2. 打开并预填 Gmail 写信页
 
 ```bash
-# 一步写信
-bash scripts/gmail-compose.sh gmail-demo "friend@example.com" "问候" "最近怎么样？有空一起喝咖啡！"
+# Chrome / Edge 自动走 OpenCLI Compose URL；
+# Dia 若遇 `No group with specified id`，自动降级为 `open -a Dia "<compose_url>"`
+bash scripts/gmail-compose.sh \
+  --body-file /tmp/mail-body.txt \
+  "recipient@example.com" \
+  "Hello from Gmail Web Skill"
+```
 
-# 截图确认
-bash scripts/screenshot.sh -s gmail-demo -o /tmp/gmail-preview.png
+### 3. 核对并发送
 
-# 发送
-bash scripts/gmail-send.sh gmail-demo
+**OpenCLI 模式（Chrome / Edge）：**
+```bash
+# 核对 /tmp/gmail-compose-preview.png 无误后发送
+bash scripts/gmail-send.sh "$TAB_ID"
+```
+
+**macOS Dia + `cua-driver` 降级模式：**
+```bash
+# 自动执行锁屏预检 → 截图定位蓝色「发送」按钮 → 点击 → 再次截图核验
+bash scripts/gmail-send.sh --mode cua --app Dia --cleanup-tabs
+```
+
+---
+
+## 场景 B：手动调用 OpenCLI 命令
+
+```bash
+# 1. 检查 OpenCLI 连接状态
+opencli doctor
+
+# 2. 用 Compose URL 打开预填好的写信页（注意 browser 后必须带 <session> 名）
+COMPOSE_URL="https://mail.google.com/mail/?view=cm&fs=1&to=friend%40example.com&su=Hello&body=How%20are%20you%3F"
+TAB_ID=$(opencli browser gmail open "$COMPOSE_URL" | jq -r '.page')
+
+# 3. 等待加载并截图确认
+sleep 2
+opencli browser gmail screenshot /tmp/gmail-preview.png --tab "$TAB_ID"
+
+# 4. 点击发送（中文界面；英文回退 --name "Send"）
+opencli browser gmail click --role button --name "发送" --tab "$TAB_ID"
+
+# 5. 验证发送结果（确认横幅出现或写信表单消失）
+sleep 3
+opencli browser gmail state --tab "$TAB_ID" | grep -iE "邮件已发送|Message sent|收件箱|Inbox"
 ```
